@@ -1,14 +1,25 @@
 <svelte:options runes={true} />
 
 <script>
-  // Notifikasi update untuk PWA: app yang dipasang di home screen (iOS/Android)
-  // nggak punya tombol refresh browser, jadi app sendiri yang mantau versi baru
-  // (SvelteKit polling _app/version.json tiap 60s — lihat svelte.config.js) dan
-  // nawarin reload sekali tap. Service worker pakai skipWaiting + clients.claim,
-  // jadi reload langsung dapet versi terbaru.
+  // Pop-up update PWA — bentuk KARTU (ikon, judul, tombol Update).
+  //
+  // Aturan owner (27 Des 2026), sama di semua aplikasi PWA-nya:
+  //   1. Pop-up muncul sendiri begitu ada versi baru; aplikasi TIDAK pernah muat
+  //      ulang sendiri di tengah kerjaan.
+  //   2. Sekali tap "Update" -> muat ulang ke versi terbaru (bukan lewat App
+  //      Store / Play Store).
+  //   3. Sesudah kemuat ulang muncul tanda singkat "Udah versi terbaru".
+  //   4. Bentuk & cara kerja sama di semua aplikasi; yang beda cuma warnanya.
+  //
+  // Versi baru ketahuan dari SvelteKit yang polling _app/version.json tiap 60 dtk
+  // (lihat svelte.config.js), plus dicek tiap aplikasi balik ke depan.
   import { onMount } from 'svelte';
   import { updated } from '$app/stores';
   import { beforeNavigate } from '$app/navigation';
+
+  const KUNCI_SELESAI = 'kas_update_selesai';
+  let sibuk = $state(false);
+  let selesai = $state(false);
 
   // Update pending + user pindah halaman -> jadikan full reload biar langsung fresh.
   beforeNavigate(({ willUnload, to }) => {
@@ -18,19 +29,45 @@
   });
 
   onMount(() => {
-    // iOS PWA nggak reload sendiri pas dibuka lagi dari background — cek manual.
+    // Baru aja muat ulang karena tombol Update? Kasih tanda singkat.
+    let timer;
+    try {
+      if (sessionStorage.getItem(KUNCI_SELESAI) === '1') {
+        sessionStorage.removeItem(KUNCI_SELESAI);
+        selesai = true;
+        timer = setTimeout(() => (selesai = false), 3500);
+      }
+    } catch {
+      /* sessionStorage diblok: lewatin aja */
+    }
+    // PWA di iOS nggak muat ulang sendiri pas dibuka lagi dari latar — cek manual.
     const onVisible = () => {
       if (document.visibilityState === 'visible') updated.check();
     };
     document.addEventListener('visibilitychange', onVisible);
-    return () => document.removeEventListener('visibilitychange', onVisible);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   });
+
+  function update() {
+    if (sibuk) return;
+    sibuk = true;
+    try {
+      sessionStorage.setItem(KUNCI_SELESAI, '1');
+    } catch {
+      /* lewatin */
+    }
+    // Jeda pendek biar tulisan "Memperbarui…" sempat tampil.
+    setTimeout(() => location.reload(), 400);
+  }
 </script>
 
 {#if $updated}
-  <div class="update-wrap" role="alert" aria-live="polite">
-    <button type="button" class="update-toast" onclick={() => location.reload()}>
-      <span class="ut-icon" aria-hidden="true">
+  <div class="upd" role="status" aria-live="polite">
+    <div class="upd-box" class:sibuk>
+      <span class="upd-ico" aria-hidden="true">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
              stroke-linecap="round" stroke-linejoin="round">
           <path d="M3 12a9 9 0 0 1 15-6.7L21 8" />
@@ -39,17 +76,29 @@
           <path d="M3 21v-5h5" />
         </svg>
       </span>
-      <span class="ut-text">
-        <strong>Versi baru Kas tersedia</strong>
-        <small>Tap untuk update sekarang</small>
+      <span class="upd-txt">
+        <strong>Versi baru tersedia</strong>
+        <small>Tap sekali, langsung terbaru</small>
       </span>
-      <span class="ut-cta">Update</span>
-    </button>
+      <button type="button" class="upd-btn" onclick={update} disabled={sibuk}>
+        {#if sibuk}<span class="upd-spin" aria-hidden="true"></span>Memperbarui…{:else}Update{/if}
+      </button>
+    </div>
+  </div>
+{:else if selesai}
+  <div class="upd" role="status" aria-live="polite">
+    <div class="upd-done">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M20 6 9 17l-5-5" />
+      </svg>
+      Udah versi terbaru
+    </div>
   </div>
 {/if}
 
 <style>
-  .update-wrap {
+  .upd {
     position: fixed;
     left: 0;
     right: 0;
@@ -58,88 +107,151 @@
     z-index: 40;
     display: flex;
     justify-content: center;
-    padding: 0 1rem;
+    padding: 0 12px;
     pointer-events: none;
   }
 
-  .update-toast {
+  .upd-box {
     pointer-events: auto;
     display: flex;
     align-items: center;
-    gap: 0.8rem;
+    gap: 12px;
     width: 100%;
-    max-width: 480px;
-    text-align: left;
-    padding: 0.7rem 0.8rem 0.7rem 0.7rem;
-    border-radius: 1rem;
+    max-width: 420px;
+    padding: 10px 10px 10px 12px;
+    border-radius: 18px;
     color: var(--text);
-    background: rgba(26, 26, 32, 0.82);
-    -webkit-backdrop-filter: blur(16px);
-    backdrop-filter: blur(16px);
+    background: var(--surface-2);
     border: 1px solid var(--primary);
-    box-shadow:
-      0 10px 30px rgba(0, 0, 0, 0.55),
-      0 0 0 4px var(--primary-soft);
-    cursor: pointer;
-    animation:
-      ut-in 0.42s cubic-bezier(0.16, 1, 0.3, 1),
-      ut-glow 2.4s ease-in-out 0.5s infinite;
+    box-shadow: 0 14px 34px rgba(0, 0, 0, 0.32);
+    animation: upd-in 0.5s cubic-bezier(0.16, 1, 0.3, 1) both;
   }
-  .update-toast:active { transform: scale(0.98); }
+  @supports (border-color: color-mix(in srgb, red 50%, blue)) {
+    .upd-box {
+      border-color: color-mix(in srgb, var(--primary) 50%, var(--border-strong));
+    }
+  }
 
-  .ut-icon {
+  .upd-ico {
     flex: none;
     display: grid;
     place-items: center;
-    width: 2.4rem;
-    height: 2.4rem;
-    border-radius: 0.75rem;
+    width: 40px;
+    height: 40px;
+    border-radius: 12px;
     color: var(--primary-contrast);
     background: var(--grad-primary);
-    box-shadow: 0 4px 12px var(--primary-glow);
   }
-  .ut-icon svg {
-    width: 1.35rem;
-    height: 1.35rem;
-    animation: ut-spin 3.2s linear infinite;
+  .upd-ico svg {
+    width: 22px;
+    height: 22px;
+  }
+  .upd-box.sibuk .upd-ico svg {
+    animation: upd-spin 1s linear infinite;
   }
 
-  .ut-text {
+  .upd-txt {
+    flex: 1;
+    min-width: 0;
     display: flex;
     flex-direction: column;
+    gap: 2px;
     line-height: 1.2;
-    min-width: 0;
-    flex: 1;
+    text-align: left;
   }
-  .ut-text strong { font-size: 0.9rem; font-weight: 650; }
-  .ut-text small { font-size: 0.76rem; color: var(--text-muted); margin-top: 1px; }
-
-  .ut-cta {
-    flex: none;
-    padding: 0.5rem 0.95rem;
-    border-radius: 999px;
-    font-size: 0.82rem;
+  .upd-txt strong {
+    font-size: 15px;
     font-weight: 700;
+  }
+  .upd-txt small {
+    font-size: 12.5px;
+    color: var(--text-muted);
+  }
+
+  .upd-btn {
+    flex: none;
+    height: 40px;
+    padding: 0 18px;
+    border: 0;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    white-space: nowrap;
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 1;
     color: var(--primary-contrast);
     background: var(--grad-primary);
-    box-shadow: 0 4px 12px var(--primary-glow);
+    cursor: pointer;
+  }
+  .upd-btn:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+  .upd-btn:focus-visible {
+    outline: 2px solid var(--text);
+    outline-offset: 2px;
+  }
+  .upd-btn:disabled {
+    opacity: 0.9;
+    cursor: wait;
+  }
+  .upd-spin {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    animation: upd-spin 0.7s linear infinite;
   }
 
-  @keyframes ut-in {
-    from { opacity: 0; transform: translateY(120%); }
+  .upd-done {
+    pointer-events: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 40px;
+    padding: 0 16px 0 12px;
+    border-radius: 999px;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text);
+    background: var(--surface-2);
+    border: 1px solid var(--border-strong);
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.28);
+    animation: upd-in 0.4s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+  .upd-done svg {
+    width: 18px;
+    height: 18px;
+    color: var(--primary);
+  }
+
+  /* layar lebar: Fold kebuka, tablet, PC */
+  @media (min-width: 600px) {
+    .upd {
+      justify-content: flex-end;
+      padding: 0 20px;
+    }
+  }
+  @media (max-width: 359px) {
+    .upd-txt small {
+      display: none;
+    }
+  }
+
+  @keyframes upd-in {
+    from { opacity: 0; transform: translateY(60%); }
     to   { opacity: 1; transform: none; }
   }
-  @keyframes ut-glow {
-    0%, 100% { box-shadow: 0 10px 30px rgba(0,0,0,0.55), 0 0 0 4px var(--primary-soft); }
-    50%      { box-shadow: 0 10px 34px rgba(0,0,0,0.55), 0 0 0 7px var(--primary-soft); }
-  }
-  @keyframes ut-spin {
-    from { transform: rotate(0deg); }
-    to   { transform: rotate(360deg); }
+  @keyframes upd-spin {
+    to { transform: rotate(360deg); }
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .update-toast { animation: ut-in 0.3s ease both; }
-    .ut-icon svg { animation: none; }
+    .upd-box, .upd-done { animation: none; }
+    .upd-box.sibuk .upd-ico svg { animation: none; }
   }
 </style>
