@@ -23,7 +23,10 @@ function safe(s, fallback) {
 export default {
   async email(message, env, ctx) {
     const from = (message.from || '').toLowerCase();
-    const ok = ALLOWED_FORWARDERS.some((a) => from.includes(a));
+    // Gmail auto-forward sends from user+caf_=<dest>@gmail.com, so drop the
+    // +tag before matching; otherwise every filter forward gets rejected.
+    const base = from.replace(/\+[^@]*@/, '@');
+    const ok = ALLOWED_FORWARDERS.includes(base);
     if (!ok) {
       message.setReject('address not accepting mail from this sender');
       return;
